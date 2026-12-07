@@ -1,4 +1,6 @@
+import json
 from pathlib import Path
+
 
 import pytest
 import os
@@ -12,6 +14,10 @@ class FakeResponse:
 
     def raise_for_status(self):
         pass
+
+
+def must_be_json(text):
+    json.loads(text)   # raises on anything that isn't valid JSON
 
 
 class FakeSession:
@@ -100,3 +106,41 @@ def test_every_real_request_sends_the_xhr_header(tmp_path):
     fetcher.get("u1")
 
     assert session.headers_seen == [{"X-Requested-With": "XMLHttpRequest"}]
+
+    
+
+def test_bad_response_not_cached(tmp_path):
+    session = FakeSession({"u1": "<html>We will come back soon</html>"})
+    fetcher = PoliteFetcher(tmp_path, 0, session=session)
+ 
+    with pytest.raises(ValueError):
+        fetcher.get("u1", validate=must_be_json)
+
+    assert not any(tmp_path.glob("*.html"))
+
+
+def test_good_response_is_cached(tmp_path):
+    session = FakeSession({"u1": '{"ok": true}'})
+    fetcher = PoliteFetcher(tmp_path, 0, session=session)
+
+    result = fetcher.get("u1", validate=must_be_json)
+
+    assert result=='{"ok": true}'
+    assert any(tmp_path.glob("*.html"))
+
+def test_failure_keeps_the_old_copy(tmp_path):
+    session = FakeSession({"u1": '{"ok": true}'})
+    session2 = FakeSession({"u1": "<html>We will come back soon</html>"})
+    fetcher = PoliteFetcher(tmp_path, 0, session=session)
+    
+    fetcher.get("u1", validate=must_be_json)
+    cached_file = next(tmp_path.glob("*.html"))
+    
+    two_days_ago = time.time() - 2 * 24 * 3600
+    os.utime(cached_file, (two_days_ago, two_days_ago))
+    
+    fetcher = PoliteFetcher(tmp_path, 0, session=session2)
+
+    with pytest.raises(ValueError):
+        fetcher.get("u1", max_age_seconds=3600, validate=must_be_json)
+    assert cached_file.read_text(encoding="utf-8") == '{"ok": true}'

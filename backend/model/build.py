@@ -18,7 +18,10 @@ FBref = load_all_fixtures(settings.manual_dir)
 match_frames, stat_frames, player_frames = [], [], []
 seasons = sorted(int(s.split("-")[0]) for s in FBref["season"].unique())
 for season in seasons:
-    data = fetch_league_data(fetcher, "EPL", season)
+    # The latest season is still being played: always refetch it so new
+    # matches show up. Finished seasons never change, so their cache is kept.
+    max_age = 0 if season == seasons[-1] else None
+    data = fetch_league_data(fetcher, "EPL", season, max_age_seconds=max_age)
     match_frames.append(parse_league_matches(data))
     stat_frames.append(parse_team_match_stats(data))
     player_frames.append(parse_player_seasons(data, season))
