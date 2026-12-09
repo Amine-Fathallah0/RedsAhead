@@ -20,7 +20,7 @@ class PoliteFetcher:
         self._clock = clock
         self._last_request = None
 
-    def get(self, url: str, max_age_seconds = None) -> str:
+    def get(self, url: str, max_age_seconds = None, validate=None) -> str:
         name=hashlib.sha256(url.encode("utf-8")).hexdigest() +".html"
         path=Path(self.cache_dir) / name
         if self._is_fresh(path, max_age_seconds):
@@ -29,6 +29,10 @@ class PoliteFetcher:
         response = self.session.get(url,headers={"X-Requested-With": "XMLHttpRequest"}, timeout=30)
         self._last_request = self._clock()
         response.raise_for_status()
+        
+        if validate is not None:
+            validate(response.text)
+
         text = response.text
         path.write_text(text, encoding="utf-8")
         return text

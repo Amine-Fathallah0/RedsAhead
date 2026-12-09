@@ -2,6 +2,8 @@ from datetime import date
 import json
 import math
 
+import pytest
+
 from backend.ingest.understat import (
     fetch_league_data,
     fetch_match_data,
@@ -19,8 +21,12 @@ from pandas import DataFrame, isna
 class FakeFetcher:
     def __init__(self, pages):
         self.pages = pages
+        self.max_ages_seen = []
 
-    def get(self, url):
+    def get(self, url, max_age_seconds=None, validate=None):
+        self.max_ages_seen.append(max_age_seconds)
+        if validate:
+            validate(self.pages[url])
         return self.pages[url]
 
 
@@ -42,6 +48,20 @@ def test_fetch_league_data_parses_the_json_response():
     result = fetch_league_data(fetcher, "EPL", 2025)
 
     assert result == payload
+
+
+def test_fetch_league_data_caches_forever_unless_told_otherwise():
+    # Finished seasons never change, so by default the cached copy is kept
+    # forever (None). The current season is still being played, so the
+    # build passes a max age to force a fresh copy with the new matches.
+    payload = {"teams": {}, "players": [], "dates": []}
+    fetcher = FakeFetcher({league_url("EPL", 2025): json.dumps(payload)})
+
+    fetch_league_data(fetcher, "EPL", 2025)
+    fetch_league_data(fetcher, "EPL", 2025, max_age_seconds=0)
+
+    assert fetcher.max_ages_seen == [None, 0]
+
 
 def test_parse_league_matches_keeps_only_played_matches():
     data = {
@@ -289,3 +309,11 @@ def test_substitution_links_join_the_two_players_of_a_substitution():
     assert sub["roster_out"] == starter["roster_id"]   # ...and the sub replaced the starter
     assert isna(stayed["roster_in"])                   # no substitution: "missing", not a magic 0
     assert isna(stayed["roster_out"])
+
+def test_validator_stops_invalid_data():
+    fetcher = FakeFetcher(pages={league_url("EPL", 2025): """<html><head><title>Understat</title></head><body>We will come back soon</body></html>"""})
+    # match= checks the message too: a raw JSONDecodeError is also a
+    # ValueError, so without it this test would pass even if the
+    # validator were never passed to the fetcher.
+    with pytest.raises(ValueError, match="maintenance"):
+        fetch_league_data(fetcher, "EPL", 2025)

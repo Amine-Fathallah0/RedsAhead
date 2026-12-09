@@ -10,18 +10,28 @@ def match_url(match_id: str) -> str:
     """Builds the Understat endpoint for a given match."""
     return f"https://understat.com/getMatchData/{match_id}"
 
+def validator(text: str) -> None:
+    """Raises an exception if the Understat response is not valid JSON. This is used to avoid caching a maintenance page."""
+    try:
+        json.loads(text)
+    except json.JSONDecodeError:
+        raise ValueError("Understat returned a non-JSON response; maybe it is down for maintenance. Nothing was cached")
 
-def fetch_league_data(fetcher, league: str, season: int) -> dict:
-    """Fetches and parses one league season's data (teams, players, dates)."""
+def fetch_league_data(fetcher, league: str, season: int, max_age_seconds=None) -> dict:
+    """Fetches and parses one league season's data (teams, players, dates).
+
+    max_age_seconds=None keeps a cached copy forever (right for finished
+    seasons); pass 0 to always refetch a season that is still being played.
+    """
     url = league_url(league, season)
-    text = fetcher.get(url)
+    text = fetcher.get(url, max_age_seconds=max_age_seconds, validate=validator)
     return json.loads(text)
 
 
 def fetch_match_data(fetcher, match_id: str) -> dict:
     """Fetches and parses one match's data (shots and rosters)."""
     url = match_url(match_id)
-    text = fetcher.get(url)
+    text = fetcher.get(url, validate=validator)
     return json.loads(text)
 
 
@@ -185,3 +195,4 @@ def parse_match_rosters(data: dict, match_id: str) -> pd.DataFrame:
                 "red_card": int(entry["red_card"]),
             })
     return pd.DataFrame(rows)
+
