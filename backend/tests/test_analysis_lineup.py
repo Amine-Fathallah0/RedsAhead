@@ -45,6 +45,22 @@ def test_reconstruct_score_at_known_minutes():
     assert reconstruct_score(shots, minute=90) == (2, 1)
 
 
+def test_reconstruct_score_counts_an_own_goal_for_the_other_team():
+    # Understat files an own goal under the side of the player who scored
+    # it (result "OwnGoal", xG 0) - but the goal counts for the other team.
+    # This rule reproduces the final score of all 347 Liverpool league
+    # matches in the database; counting only "Goal" got 30 of them wrong.
+    shots = _shots([
+        (10, "h", "Goal"),
+        (30, "a", "OwnGoal"),  # an away player's own goal: a home goal
+        (60, "h", "OwnGoal"),  # a home player's own goal: an away goal
+    ])
+
+    assert reconstruct_score(shots, minute=29) == (1, 0)
+    assert reconstruct_score(shots, minute=30) == (2, 0)
+    assert reconstruct_score(shots, minute=90) == (2, 1)
+
+
 def test_entry_minute_is_zero_for_a_starter():
     rosters = _rosters([("A", "h", 90, None)])
 
