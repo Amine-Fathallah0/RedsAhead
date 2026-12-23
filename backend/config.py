@@ -14,6 +14,7 @@ class Settings:
     db_path: Path
     min_matches: int
     min_minutes: int
+    diagnosis_flag_z: float
 
 
 def load_settings(path: Path | None = None) -> Settings:
@@ -26,4 +27,5 @@ def load_settings(path: Path | None = None) -> Settings:
         db_path=ROOT / raw["db_path"],
         min_matches=int(raw["min_matches"]),
         min_minutes=int(raw["min_minutes"]),
+        diagnosis_flag_z=float(raw["diagnosis_flag_z"]),
     )

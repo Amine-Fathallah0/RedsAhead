@@ -6,3 +6,7 @@ db_path: data/redsahead.duckdb
 # Small-sample thresholds used by analysis in Plan 2.
 min_matches: 10
 min_minutes: 900
+# Match diagnosis flags a metric this many standard deviations worse than the
+# era baseline. On the 332 league matches with a baseline, 1.5 flagged 26% of
+# matches, 2.0 flags 16%, 2.5 flags 12% (Plan 3 spec, section 4.2).
+diagnosis_flag_z: 2.0
