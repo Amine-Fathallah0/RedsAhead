@@ -9,7 +9,8 @@ def test_load_settings_resolves_paths_against_repo_root(tmp_path):
         "manual_dir: backend/ingest/manual\n"
         "db_path: data/redsahead.duckdb\n"
         "min_matches: 10\n"
-        "min_minutes: 900\n",
+        "min_minutes: 900\n"
+        "diagnosis_flag_z: 2.0\n",
         encoding="utf-8",
     )
 
@@ -20,3 +21,4 @@ def test_load_settings_resolves_paths_against_repo_root(tmp_path):
     assert settings.db_path == ROOT / "data" / "redsahead.duckdb"
     assert settings.min_matches == 10
     assert settings.min_minutes == 900
+    assert settings.diagnosis_flag_z == 2.0
