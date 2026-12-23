@@ -15,10 +15,17 @@ from backend.model.names import NameMap
 
 def reconstruct_score(shots: pd.DataFrame, minute: int) -> tuple[int, int]:
     """(home_goals, away_goals) scored at or before `minute`, from one
-    match's shots. `shots` must already be filtered to a single match."""
-    goals = shots[(shots["result"] == "Goal") & (shots["minute"] <= minute)]
-    home_goals = int((goals["side"] == "h").sum())
-    away_goals = int((goals["side"] == "a").sum())
+    match's shots. `shots` must already be filtered to a single match.
+
+    Understat files an own goal (result "OwnGoal") under the side of the
+    player who scored it, so it counts for the *other* side."""
+    so_far = shots[shots["minute"] <= minute]
+    goal = so_far["result"] == "Goal"
+    own_goal = so_far["result"] == "OwnGoal"
+    home = so_far["side"] == "h"
+    away = so_far["side"] == "a"
+    home_goals = int((goal & home).sum() + (own_goal & away).sum())
+    away_goals = int((goal & away).sum() + (own_goal & home).sum())
     return home_goals, away_goals
 
 
