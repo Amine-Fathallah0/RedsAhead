@@ -7,7 +7,15 @@ import math
 
 import pandas as pd
 
+from backend.analysis.conventions import liverpool_side, season_start_year
+from backend.analysis.errors import NotFound
 from backend.analysis.thresholds import display_threshold
+
+ONOFF_METRICS = ("goals_for", "goals_against", "xg", "xga", "ppda")
+ONOFF_LABEL = (
+    "Correlation, not causation: matches with and without a player also differ "
+    "in opponents and teammates."
+)
 
 
 def raw_onoff(player_id, matches: pd.DataFrame, rosters: pd.DataFrame, metric: str) -> dict:
@@ -56,4 +64,63 @@ def raw_onoff(player_id, matches: pd.DataFrame, rosters: pd.DataFrame, metric: s
         "player_minutes": float(player_minutes),
         "display_threshold": threshold,
         "below_threshold": bool(player_minutes < threshold),
+    }
+
+
+def _played_for_liverpool(player_id, matches, rosters):
+    """The understat_match_ids of the league matches he played for Liverpool."""
+    covered = matches[matches["understat_match_id"].notna()]
+    sides = covered[["understat_match_id"]].assign(side=liverpool_side(covered["venue"]).values)
+    liverpool_rosters = rosters.merge(sides, on=["understat_match_id", "side"])
+    appeared = (liverpool_rosters["player_id"] == player_id) & (liverpool_rosters["minutes"] > 0)
+    return set(liverpool_rosters.loc[appeared, "understat_match_id"])
+
+
+def onoff_summary(player_id, matches, rosters, min_matches, manager=None, season=None):
+    """Raw on/off for every panel metric over the player's Liverpool career:
+    from his first appearance to his last, across managers. Matches before
+    he arrived or after he left never count as 'without him'. `manager` and
+    `season` narrow the window. Returns how many 'without him' matches came
+    from each season, so a group concentrated in one odd season is visible
+    (33 of van Dijk's 47 come from 2020-21)."""
+    played = _played_for_liverpool(player_id, matches, rosters)
+    if not played:
+        raise NotFound(f"no Liverpool league appearances for player {player_id!r}")
+
+    # His Liverpool career: from his first appearance to his last.
+    dates = pd.to_datetime(matches["date"])
+    played_dates = dates[matches["understat_match_id"].isin(played)]
+    first, last = played_dates.min(), played_dates.max()
+    window = matches[(dates >= first) & (dates <= last)]
+    if manager is not None:
+        window = window[window["manager"] == manager]
+    if season is not None:
+        window = window[window["season"].map(season_start_year) == season]
+
+    results = [raw_onoff(player_id, window, rosters, metric) for metric in ONOFF_METRICS]
+    with_n = results[0]["with_n"]        # the same two groups for every metric
+    without_n = results[0]["without_n"]
+
+    # Which seasons the "without him" matches come from.
+    covered = window[window["understat_match_id"].notna()]
+    without = covered[~covered["understat_match_id"].isin(played)]
+    without_by_season = {}
+    for season_text in without["season"]:
+        year = season_start_year(season_text)
+        without_by_season[year] = without_by_season.get(year, 0) + 1
+
+    too_few_matches = with_n < min_matches or without_n < min_matches
+    too_few_minutes = results[0]["below_threshold"]
+
+    return {
+        "player_id": player_id,
+        "first_appearance": first.date(),
+        "last_appearance": last.date(),
+        "manager": manager,
+        "season": season,
+        "with_matches": with_n,
+        "without_matches": without_n,
+        "without_by_season": dict(sorted(without_by_season.items())),
+        "below_threshold": too_few_matches or too_few_minutes,
+        "metrics": pd.DataFrame(results)[["metric", "with_player_mean", "without_player_mean", "difference"]],
     }
