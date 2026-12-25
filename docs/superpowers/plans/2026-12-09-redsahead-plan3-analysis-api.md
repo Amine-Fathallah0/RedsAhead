@@ -2779,6 +2779,8 @@ Record the printed numbers under this step. If `beats_no_player_model` is now `T
 
 Preview from the plan's scratch verification (2026-12-09): `full_model_rmse=1.4907 no_player_model_rmse=1.4057 beats_no_player_model=False alpha=100000.0` (Plan 2 had 1.4774 vs 1.4057). Still withheld; your run should print the same.
 
+**Result (2026-12-25, on `feat/plan3-analysis` after the own-goal fix):** `full_model_rmse=1.4907 no_player_model_rmse=1.4057 beats_no_player_model=False alpha=100000.0`, identical to the preview. The own-goal fix made the full model slightly worse (1.4774 → 1.4907), and it still loses to the model with no player information, so the lineup effects stay withheld.
+
 - [ ] **Step 6: Run the whole suite, offline and real-data**
 
 Run: `.Reds/Scripts/python -m pytest -v` then `.Reds/Scripts/python -m pytest -m integration -v`
