@@ -8,6 +8,7 @@ import pandas as pd
 from backend.analysis.conventions import LIVERPOOL, covered_match, team_names
 
 GOAL_COLUMNS = ["team", "minute", "player", "own_goal"]
+SHOT_MAP_COLUMNS = ["team", "minute", "player", "assister", "situation", "shot_type", "result", "xg", "x", "y"]
 
 
 def _match_shots(shots, match):
@@ -69,3 +70,15 @@ def xg_timeline(matches, shots, date):
         "shot_xg": shot_xg,
         "match_xg": {LIVERPOOL: float(match["xg"]), match["opponent"]: float(match["xga"])},
     }
+
+
+def shot_map(matches, shots, date):
+    """One row per shot of the match. Understat's x and y are fractions of
+    the pitch's length and width from the shooting team's point of view,
+    attacking towards x = 1, so the frontend only has to draw the dots."""
+    match, unavailable = covered_match(matches, date)
+    if unavailable:
+        return unavailable
+    match_shots = _match_shots(shots, match).copy()
+    match_shots["team"] = match_shots["side"].map(team_names(match))
+    return {"available": True, "shots": match_shots[SHOT_MAP_COLUMNS].reset_index(drop=True)}
