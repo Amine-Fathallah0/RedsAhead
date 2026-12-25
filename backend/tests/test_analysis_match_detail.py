@@ -4,7 +4,13 @@ import pytest
 
 from backend.analysis.conventions import NOT_COVERED_REASON
 from backend.analysis.errors import NotFound
-from backend.analysis.match_detail import SHOT_MAP_COLUMNS, shot_map, xg_timeline
+from backend.analysis.match_detail import (
+    LINEUP_COLUMNS,
+    SHOT_MAP_COLUMNS,
+    match_lineup,
+    shot_map,
+    xg_timeline,
+)
 
 LEAGUE_DATE, CUP_DATE = "2025-03-01", "2025-03-05"
 SHOT_COLUMNS = ["understat_match_id", "minute", "side", "player", "assister", "situation",
@@ -94,3 +100,61 @@ def test_the_shot_map_keeps_coordinates_and_a_missing_assister():
 
 def test_a_cup_match_has_no_shot_map():
     assert shot_map(_matches(), _shots(), CUP_DATE) == {"available": False, "reason": NOT_COVERED_REASON}
+
+
+ROSTER_COLUMNS = ["understat_match_id", "roster_id", "player_id", "player", "side", "position",
+                  "position_order", "minutes", "roster_in", "roster_out", "yellow_card", "red_card"]
+
+
+def _rosters():
+    # roster_in = the roster id of the player who replaced him;
+    # roster_out = the roster id of the player he replaced.
+    return pd.DataFrame([
+        ("9001", "1", "11", "Away Keeper", "a", "GK", 1, 90, None, None, 0, 0),
+        ("9001", "2", "12", "Away Midfielder", "a", "MC", 8, 60, "4", None, 1, 0),  # off at 60'
+        ("9001", "3", "13", "Away Forward", "a", "FW", 15, 90, None, None, 0, 0),
+        ("9001", "4", "14", "First Sub", "a", "MC", 17, 20, "5", "2", 0, 0),         # on 60', off 80'
+        ("9001", "5", "15", "Second Sub", "a", "FW", 17, 10, None, "4", 0, 0),       # on 80'
+        ("9001", "6", "16", "Unused Sub", "a", "Sub", 17, 0, None, None, 0, 0),
+        ("9001", "7", "21", "Home Striker", "h", "FW", 15, 90, None, None, 0, 0),
+        ("9001", "8", "22", "Home Defender", "h", "DC", 3, 55, None, None, 0, 1),    # sent off at 55'
+        ("7777", "9", "31", "Other Match Player", "h", "FW", 15, 90, None, None, 0, 0),
+    ], columns=ROSTER_COLUMNS)
+
+
+def _player(lineup, name):
+    return lineup[lineup["player"] == name].iloc[0]
+
+
+def test_the_lineup_lists_both_teams_with_liverpool_first():
+    lineup = match_lineup(_matches(), _rosters(), LEAGUE_DATE)["players"]
+
+    assert list(lineup.columns) == LINEUP_COLUMNS
+    assert len(lineup) == 8  # the other match's player is not here
+    assert set(lineup.iloc[:6]["team"]) == {"Liverpool"}
+    assert set(lineup.iloc[6:]["team"]) == {"Opponent FC"}
+
+
+def test_roles_tell_starters_substitutes_and_unused_players_apart():
+    lineup = match_lineup(_matches(), _rosters(), LEAGUE_DATE)["players"]
+
+    assert _player(lineup, "Away Keeper")["role"] == "started"
+    assert _player(lineup, "First Sub")["role"] == "substitute"
+    assert _player(lineup, "Unused Sub")["role"] == "unused"
+
+
+def test_entry_and_exit_minutes_follow_substitution_chains_and_red_cards():
+    lineup = match_lineup(_matches(), _rosters(), LEAGUE_DATE)["players"]
+
+    assert _player(lineup, "Away Midfielder")["exit_minute"] == 60
+    assert _player(lineup, "First Sub")["entry_minute"] == 60
+    assert _player(lineup, "First Sub")["exit_minute"] == 80
+    assert _player(lineup, "Second Sub")["entry_minute"] == 80
+    assert pd.isna(_player(lineup, "Second Sub")["exit_minute"])      # played to the end
+    assert _player(lineup, "Home Defender")["exit_minute"] == 55      # sent off
+    assert pd.isna(_player(lineup, "Unused Sub")["entry_minute"])
+    assert _player(lineup, "Away Keeper")["entry_minute"] == 0
+
+
+def test_a_cup_match_has_no_lineup():
+    assert match_lineup(_matches(), _rosters(), CUP_DATE) == {"available": False, "reason": NOT_COVERED_REASON}
