@@ -9,7 +9,7 @@ import numpy as np
 import pandas as pd
 
 from backend.analysis.conventions import LIVERPOOL, includes_liverpool, liverpool_side, season_start_year
-from backend.analysis.errors import NotFound
+from backend.analysis.errors import InvalidChoice, NotFound
 
 SIMILARITY_METRICS = ["goals", "assists", "shots", "key_passes", "xg", "xa", "npg", "npxg", "xg_chain", "xg_buildup"]
 DEFAULT_MIN_MINUTES = 900
@@ -179,3 +179,42 @@ def unit_weaknesses(player_seasons, rosters, shots, matches, season):
 
     weaknesses = pd.DataFrame(rows).sort_values("rank", ascending=False, kind="stable").reset_index(drop=True)
     return {"season": season, "movers_excluded": int(is_mover.sum()), "weaknesses": weaknesses}
+
+
+def weakness_targets(player_seasons, season, unit, metric, min_minutes, top_n=10):
+    """For one weakness (a unit and a stat), the best players at other clubs:
+    ranked by percentile on that stat among everyone in the position group
+    who clears `min_minutes`, Liverpool's players included in the pool but
+    never returned. Players who moved mid-season are included - a player's
+    per-90 belongs to him. Each target also carries his percentiles on the
+    unit's other stats, so a one-dimensional profile is visible."""
+    if unit not in UNIT_METRICS:
+        raise InvalidChoice(f"unknown unit {unit!r}; choose one of {', '.join(UNIT_METRICS)}")
+    if metric not in UNIT_METRICS[unit]:
+        raise InvalidChoice(f"{unit} are not judged on {metric!r}; choose one of {', '.join(UNIT_METRICS[unit])}")
+    if not (player_seasons["season"] == season).any():
+        raise NotFound(f"no player data for season {season}")
+
+    position = UNIT_POSITIONS[unit]
+    ranked = percentile_ranks(player_seasons, season, position, metric, min_minutes)
+
+    # Liverpool's players stay in the pool, so the percentiles are league-wide,
+    # but they are never targets.
+    not_ours = ranked[~ranked["team"].map(includes_liverpool)]
+    targets = not_ours.sort_values("percentile", ascending=False, kind="stable").head(top_n).reset_index(drop=True)
+
+    # Each target's percentile on the unit's other stats.
+    other_metrics = [other for other in UNIT_METRICS[unit] if other != metric]
+    percentiles_by_metric = {}
+    for other in other_metrics:
+        other_ranked = percentile_ranks(player_seasons, season, position, other, min_minutes)
+        percentiles_by_metric[other] = dict(zip(other_ranked["player_id"], other_ranked["percentile"]))
+
+    profiles = []
+    for player_id in targets["player_id"]:
+        profile = {}
+        for other in other_metrics:
+            profile[other] = float(percentiles_by_metric[other][player_id])
+        profiles.append(profile)
+    targets["other_percentiles"] = profiles
+    return targets
