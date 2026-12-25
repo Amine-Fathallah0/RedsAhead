@@ -2,8 +2,8 @@
 import pandas as pd
 import pytest
 
-from backend.analysis.errors import NotFound
-from backend.analysis.scouting import unit_weaknesses
+from backend.analysis.errors import InvalidChoice, NotFound
+from backend.analysis.scouting import unit_weaknesses, weakness_targets
 
 ROSTER_STATS = ["goals", "shots", "key_passes", "xg", "xa", "xg_chain", "xg_buildup"]
 
@@ -116,3 +116,45 @@ def test_weaknesses_come_weakest_first_and_cover_three_units_only():
 def test_an_unknown_season_raises_not_found():
     with pytest.raises(NotFound):
         unit_weaknesses(_player_seasons(), _rosters(), _shots(), _matches(), 1999)
+
+
+def _forwards():
+    return pd.DataFrame([
+        _season_row("L1", "Liverpool", "F", 900, npxg=9.0),
+        _season_row("L2", "Southampton,Liverpool", "F", 900, npxg=1.0),
+        _season_row("A1", "Arsenal", "F", 900, npxg=8.0),
+        _season_row("C1", "Chelsea", "F", 900, npxg=4.0),
+        _season_row("M1", "Chelsea,Arsenal", "F", 900, npxg=6.0),   # moved: still a target
+        _season_row("C2", "Chelsea", "F", 450, npxg=9.0),           # below the minutes threshold
+    ])
+
+
+def test_targets_are_other_clubs_players_ranked_on_the_weak_stat():
+    targets = weakness_targets(_forwards(), 2024, "forwards", "npxg", min_minutes=900)
+
+    assert list(targets["player_id"]) == ["A1", "M1", "C1"]
+    assert list(targets["percentile"]) == pytest.approx([80.0, 60.0, 40.0])  # pool includes Liverpool's
+
+
+def test_each_target_shows_his_percentiles_on_the_units_other_stats():
+    targets = weakness_targets(_forwards(), 2024, "forwards", "npxg", min_minutes=900)
+
+    assert set(targets.iloc[0]["other_percentiles"]) == {"goals", "xg", "shots", "xa", "key_passes"}
+
+
+def test_top_n_limits_the_list():
+    targets = weakness_targets(_forwards(), 2024, "forwards", "npxg", min_minutes=900, top_n=1)
+
+    assert list(targets["player_id"]) == ["A1"]
+
+
+def test_an_unknown_unit_or_a_stat_the_unit_is_not_judged_on_is_rejected():
+    with pytest.raises(InvalidChoice):
+        weakness_targets(_forwards(), 2024, "goalkeepers", "npxg", min_minutes=900)
+    with pytest.raises(InvalidChoice):
+        weakness_targets(_forwards(), 2024, "defence", "goals", min_minutes=900)
+
+
+def test_an_unknown_season_raises_not_found_for_targets():
+    with pytest.raises(NotFound):
+        weakness_targets(_forwards(), 1999, "forwards", "npxg", min_minutes=900)
