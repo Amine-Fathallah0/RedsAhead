@@ -8,7 +8,11 @@ from backend.analysis.diagnosis import era_baseline, z_scores
 
 
 def _matches(rows):
-    return pd.DataFrame(rows, columns=["date", "manager", "xg", "ppda", "deep"])
+    # xga and deep_allowed joined the diagnosis columns in Plan 3. These
+    # tests don't exercise them, so they're held constant: zero spread gives
+    # a NaN z-score, which sorts last and never affects what's checked.
+    frame = pd.DataFrame(rows, columns=["date", "manager", "xg", "ppda", "deep"])
+    return frame.assign(xga=1.0, deep_allowed=5.0)
 
 
 def test_era_baseline_is_none_with_fewer_than_five_prior_same_era_matches():
@@ -62,12 +66,12 @@ def test_z_scores_matches_a_hand_worked_example():
 
 def test_z_scores_ranks_the_largest_absolute_deviation_first():
     rows = [
-        (date(2025, 1, 1), "Klopp", 1.5, 10.0, 8),
+        (date(2025, 1, 1), "Klopp", 1.4, 9.9, 7),
         (date(2025, 1, 2), "Klopp", 1.5, 10.0, 8),
-        (date(2025, 1, 3), "Klopp", 1.5, 10.0, 8),
+        (date(2025, 1, 3), "Klopp", 1.6, 10.1, 9),
         (date(2025, 1, 4), "Klopp", 1.5, 10.0, 8),
         (date(2025, 1, 5), "Klopp", 1.5, 10.0, 8),
-        # PPDA barely moves (small deviation); xG collapses (large deviation).
+        # PPDA barely moves (z = 1.4); xG collapses (z = -19.8).
         (date(2025, 1, 6), "Klopp", 0.1, 10.1, 8),
     ]
     matches = _matches(rows)
@@ -75,6 +79,7 @@ def test_z_scores_ranks_the_largest_absolute_deviation_first():
     scores = z_scores(matches, date(2025, 1, 6))
 
     assert list(scores.index)[0] == "xg"
+    assert scores["xg"] < -10
 
 
 def test_z_scores_is_none_when_the_baseline_is_none():

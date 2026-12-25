@@ -6,9 +6,19 @@ import math
 
 import pandas as pd
 
+from backend.analysis.conventions import covered_match, match_summary
+
 BASELINE_MATCHES = 10
 MIN_BASELINE_MATCHES = 5
-DIAGNOSIS_COLUMNS = ["xg", "ppda", "deep"]
+DIAGNOSIS_COLUMNS = ["xg", "ppda", "deep", "xga", "deep_allowed"]
+
+DIAGNOSIS_LABEL = (
+    "A proxy, not a proven cause: these numbers show what changed against this "
+    "manager's recent matches, not whether it was a mistake."
+)
+NO_BASELINE_REASON = (
+    f"Fewer than {MIN_BASELINE_MATCHES} earlier league matches under this manager to compare against."
+)
 
 
 def _match_on(matches: pd.DataFrame, date) -> pd.Series:
@@ -45,7 +55,7 @@ def era_baseline(matches: pd.DataFrame, date) -> pd.DataFrame | None:
 
 def z_scores(matches: pd.DataFrame, date) -> pd.Series | None:
     """How many standard deviations the match on `date` sits from its era
-    baseline, for xG, PPDA and deep completions - ranked by the size of
+    baseline, for every column in DIAGNOSIS_COLUMNS - ranked by the size of
     the deviation, largest first, regardless of direction. None if there
     isn't yet a baseline to compare against."""
     baseline = era_baseline(matches, date)
@@ -61,3 +71,44 @@ def z_scores(matches: pd.DataFrame, date) -> pd.Series | None:
 
     result = pd.Series(scores)
     return result.reindex(result.abs().sort_values(ascending=False).index)
+
+
+def match_diagnosis(matches: pd.DataFrame, date, flag_z: float) -> dict:
+    """Everything the diagnosis panel shows for one match: how far each
+    metric sits from the era baseline, and two flags raised only in the bad
+    direction - 'press dropped off' (PPDA up: more opponent passes per
+    defensive action) and 'structure likely broke' (deep completions
+    allowed or xG against up). A proxy, not a proven cause: Liverpool
+    sitting deep on purpose while 2-0 up also raises the press flag."""
+    match, unavailable = covered_match(matches, date)
+    summary = {"match": match_summary(match)}
+    if unavailable:
+        return {**summary, **unavailable}
+
+    baseline = era_baseline(matches, date)
+    if baseline is None:
+        return {**summary, "available": False, "reason": NO_BASELINE_REASON}
+
+    scores = z_scores(matches, date)
+    metrics = [
+        {
+            "metric": column,
+            "value": float(match[column]),
+            "baseline_mean": float(baseline[column].mean()),
+            "z": None if math.isnan(z) else float(z),
+        }
+        for column, z in scores.items()
+    ]
+
+    def worse_by_at_least_cut_off(column: str) -> bool:
+        z = scores[column]
+        return bool(not math.isnan(z) and z >= flag_z)
+
+    return {
+        **summary,
+        "available": True,
+        "baseline_matches": len(baseline),
+        "metrics": metrics,
+        "press_dropped_off": worse_by_at_least_cut_off("ppda"),
+        "structure_likely_broke": worse_by_at_least_cut_off("deep_allowed") or worse_by_at_least_cut_off("xga"),
+    }
