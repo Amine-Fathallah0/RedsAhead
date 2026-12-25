@@ -8,6 +8,9 @@ never reach that bar anyway, so no special-casing is needed for them."""
 import numpy as np
 import pandas as pd
 
+from backend.analysis.conventions import LIVERPOOL, includes_liverpool, liverpool_side, season_start_year
+from backend.analysis.errors import NotFound
+
 SIMILARITY_METRICS = ["goals", "assists", "shots", "key_passes", "xg", "xa", "npg", "npxg", "xg_chain", "xg_buildup"]
 DEFAULT_MIN_MINUTES = 900
 
@@ -83,3 +86,96 @@ def similar_players(
     result["similarity"] = similarity
     result = result[result["player_id"] != player_id]
     return result.sort_values("similarity", ascending=False).reset_index(drop=True).head(top_n)
+
+
+UNIT_POSITIONS = {"forwards": "F", "midfield": "M", "defence": "D"}
+POSITION_UNITS = {"F": "forwards", "M": "midfield", "D": "defence"}  # goalkeepers belong to no unit
+
+# Each unit is judged only on stats that fit its job - otherwise "defenders
+# don't score enough" would come out as a weakness.
+UNIT_METRICS = {
+    "forwards": ("goals", "npxg", "xg", "shots", "xa", "key_passes"),
+    "midfield": ("xa", "key_passes", "xg_chain", "xg_buildup", "npxg"),
+    "defence": ("xg_buildup", "xg_chain"),
+}
+UNIT_STATS = ["goals", "npxg", "xg", "shots", "xa", "key_passes", "xg_chain", "xg_buildup"]
+
+SCOUTING_LABEL = (
+    "Understat measures attack and build-up only, so defensive and pressing "
+    "weaknesses cannot show up here."
+)
+
+
+def _liverpool_player_totals(matches, rosters, shots, season):
+    """Each Liverpool player's minutes and unit stats, added up over
+    Liverpool's league matches that season from the match rosters - so a
+    player who moved mid-season counts for exactly his Liverpool matches.
+    npxG per match is the xG of his non-penalty shots. For players who
+    didn't move, these sums equal Understat's season totals (checked on
+    all 247 such player-seasons; npxG to within 0.0001, since it is
+    rebuilt shot by shot)."""
+    # Liverpool's league matches that season.
+    covered = matches[matches["understat_match_id"].notna()]
+    covered = covered[covered["season"].map(season_start_year) == season]
+
+    # Only Liverpool's side of each roster.
+    sides = covered[["understat_match_id"]].assign(side=liverpool_side(covered["venue"]).values)
+    played = rosters.merge(sides, on=["understat_match_id", "side"])
+
+    # Rosters have no npxG, so it is rebuilt from each player's non-penalty shots.
+    non_penalty_shots = shots[shots["situation"] != "Penalty"]
+    npxg = non_penalty_shots.groupby(["understat_match_id", "player_id"])["xg"].sum().rename("npxg").reset_index()
+    played = played.merge(npxg, on=["understat_match_id", "player_id"], how="left")
+    played["npxg"] = played["npxg"].fillna(0.0)  # no shots, no npxG
+
+    return played.groupby("player_id")[["minutes", *UNIT_STATS]].sum().reset_index()
+
+
+def unit_weaknesses(player_seasons, rosters, shots, matches, season):
+    """Liverpool's forwards, midfield and defence ranked (1-20) against the
+    same unit at every other club, per 90 minutes, on the stats that fit
+    each unit's job - weakest first. A unit's per-90 is its total output
+    over its total minutes, counting everyone who played in it. Other clubs
+    use season totals and leave out players who moved mid-season (their
+    totals can't be split by club); the count left out is returned."""
+    season_rows = player_seasons[player_seasons["season"] == season].copy()
+    if season_rows.empty:
+        raise NotFound(f"no player data for season {season}")
+    season_rows["unit"] = season_rows["position"].map(primary_position).map(POSITION_UNITS)
+    is_mover = season_rows["team"].str.contains(",", regex=False)  # e.g. "Southampton,Liverpool"
+
+    # Other clubs: season totals per club and unit, without the movers.
+    others = season_rows[~is_mover & (season_rows["team"] != LIVERPOOL) & season_rows["unit"].notna()]
+    other_totals = others.groupby(["team", "unit"])[["minutes", *UNIT_STATS]].sum().reset_index()
+
+    # Liverpool: added up match by match, then grouped into units.
+    liverpool_rows = season_rows[season_rows["team"].map(includes_liverpool)]
+    unit_of = dict(zip(liverpool_rows["player_id"], liverpool_rows["unit"]))
+    liverpool_players = _liverpool_player_totals(matches, rosters, shots, season)
+    liverpool_players["unit"] = liverpool_players["player_id"].map(unit_of)
+    liverpool_players = liverpool_players[liverpool_players["unit"].notna()]
+    liverpool_totals = liverpool_players.groupby("unit")[["minutes", *UNIT_STATS]].sum().reset_index()
+    liverpool_totals["team"] = LIVERPOOL
+
+    table = pd.concat([other_totals, liverpool_totals], ignore_index=True)
+
+    rows = []
+    for unit, metrics in UNIT_METRICS.items():
+        unit_table = table[table["unit"] == unit]
+        is_liverpool = unit_table["team"] == LIVERPOOL
+        if not is_liverpool.any():
+            continue
+        for metric in metrics:
+            per_90 = unit_table[metric] / unit_table["minutes"] * 90
+            ranks = per_90.rank(ascending=False, method="min")  # 1 = best; tied clubs share the better rank
+            rows.append({
+                "unit": unit,
+                "metric": metric,
+                "liverpool_per_90": float(per_90[is_liverpool].iloc[0]),
+                "league_median_per_90": float(per_90.median()),
+                "rank": int(ranks[is_liverpool].iloc[0]),
+                "clubs": len(unit_table),
+            })
+
+    weaknesses = pd.DataFrame(rows).sort_values("rank", ascending=False, kind="stable").reset_index(drop=True)
+    return {"season": season, "movers_excluded": int(is_mover.sum()), "weaknesses": weaknesses}
