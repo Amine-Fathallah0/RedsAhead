@@ -6,9 +6,13 @@ shot map and the lineup. Every function finds the match by date and returns
 import pandas as pd
 
 from backend.analysis.conventions import LIVERPOOL, covered_match, team_names
+from backend.analysis.lineup import entry_minute
 
 GOAL_COLUMNS = ["team", "minute", "player", "own_goal"]
 SHOT_MAP_COLUMNS = ["team", "minute", "player", "assister", "situation", "shot_type", "result", "xg", "x", "y"]
+LINEUP_COLUMNS = ["team", "player_id", "player", "position", "role", "minutes",
+                  "entry_minute", "exit_minute", "yellow_card", "red_card"]
+ROLE_ORDER = {"started": 0, "substitute": 1, "unused": 2}
 
 
 def _match_shots(shots, match):
@@ -82,3 +86,61 @@ def shot_map(matches, shots, date):
     match_shots = _match_shots(shots, match).copy()
     match_shots["team"] = match_shots["side"].map(team_names(match))
     return {"available": True, "shots": match_shots[SHOT_MAP_COLUMNS].reset_index(drop=True)}
+
+
+def _role(player):
+    if pd.notna(player["roster_out"]):  # he replaced someone
+        return "substitute"
+    if player["minutes"] > 0:
+        return "started"
+    return "unused"
+
+
+def match_lineup(matches, rosters, date):
+    """Both teams' players: role, minutes, and the minutes they came on and
+    went off. The entry minute walks substitution chains back to a starter
+    (lineup.entry_minute); the exit minute is only set for a player who was
+    substituted or sent off."""
+    match, unavailable = covered_match(matches, date)
+    if unavailable:
+        return unavailable
+    names = team_names(match)
+    match_rosters = rosters[rosters["understat_match_id"] == match["understat_match_id"]]
+
+    rows = []
+    for _, player in match_rosters.iterrows():
+        role = _role(player)
+        minutes = int(player["minutes"])
+
+        if role == "unused":
+            entered = None
+        else:
+            entered = int(entry_minute(match_rosters, player["roster_id"]))
+
+        was_replaced = pd.notna(player["roster_in"])
+        sent_off = player["red_card"] > 0
+        if entered is not None and (was_replaced or sent_off):
+            left = entered + minutes
+        else:
+            left = None  # played to the end, or never came on
+
+        team = names[player["side"]]
+        rows.append({
+            "team": team,
+            "player_id": player["player_id"],
+            "player": player["player"],
+            "position": player["position"],
+            "role": role,
+            "minutes": minutes,
+            "entry_minute": entered,
+            "exit_minute": left,
+            "yellow_card": int(player["yellow_card"]),
+            "red_card": int(player["red_card"]),
+            # Only used for sorting: Liverpool first, then starters, subs, unused.
+            "is_opponent": team != LIVERPOOL,
+            "role_order": ROLE_ORDER[role],
+            "position_order": player["position_order"],
+        })
+
+    lineup = pd.DataFrame(rows).sort_values(["is_opponent", "role_order", "position_order"], kind="stable")
+    return {"available": True, "players": lineup[LINEUP_COLUMNS].reset_index(drop=True)}
