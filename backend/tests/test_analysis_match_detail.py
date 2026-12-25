@@ -4,7 +4,7 @@ import pytest
 
 from backend.analysis.conventions import NOT_COVERED_REASON
 from backend.analysis.errors import NotFound
-from backend.analysis.match_detail import xg_timeline
+from backend.analysis.match_detail import SHOT_MAP_COLUMNS, shot_map, xg_timeline
 
 LEAGUE_DATE, CUP_DATE = "2025-03-01", "2025-03-05"
 SHOT_COLUMNS = ["understat_match_id", "minute", "side", "player", "assister", "situation",
@@ -72,3 +72,25 @@ def test_a_cup_match_has_no_timeline():
 def test_an_unknown_date_raises_not_found():
     with pytest.raises(NotFound):
         xg_timeline(_matches(), _shots(), "2025-04-01")
+
+
+def test_the_shot_map_has_one_row_per_shot_of_that_match_in_minute_order():
+    result = shot_map(_matches(), _shots(), LEAGUE_DATE)
+
+    shots = result["shots"]
+    assert result["available"] is True
+    assert list(shots.columns) == SHOT_MAP_COLUMNS
+    assert list(shots["minute"]) == [14, 20, 37, 60]  # match 7777's shot is not here
+    assert list(shots["team"]) == ["Liverpool", "Opponent FC", "Liverpool", "Opponent FC"]
+
+
+def test_the_shot_map_keeps_coordinates_and_a_missing_assister():
+    first, second = shot_map(_matches(), _shots(), LEAGUE_DATE)["shots"].iloc[:2].to_dict("records")
+
+    assert first["x"] == pytest.approx(0.88)   # fractions of the pitch, attacking towards x = 1
+    assert first["assister"] == "Away Winger"
+    assert pd.isna(second["assister"])
+
+
+def test_a_cup_match_has_no_shot_map():
+    assert shot_map(_matches(), _shots(), CUP_DATE) == {"available": False, "reason": NOT_COVERED_REASON}
